@@ -13,6 +13,12 @@ concurrency:
   group: pipeline-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
+env:
+  IMAGE: goldenowl-app:${{ github.sha }}
+  ACR_SERVER: acrgoldenowlapp.azurecr.io
+  APP_NAME: ca-goldenowl
+  RESOURCE_GROUP: rg-goldenowl-app
+
 jobs:
   test:
     name: Lint and test
@@ -70,8 +76,6 @@ jobs:
     name: Build and scan image
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      IMAGE: goldenowl-app:${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,3 +108,59 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+
+      # Hand over the exact image that was tested and scanned
+      - name: Export image
+        if: github.ref == 'refs/heads/master'
+        run: docker save -o image.tar "$IMAGE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/master'
+        with:
+          name: image
+          path: image.tar
+          retention-days: 1
+
+  publish:
+    name: Push image to ACR
+    if: github.ref == 'refs/heads/master'
+    needs: [test, secrets, codeql, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write # request the OIDC token used to sign in to Azure
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Push image
+        run: |
+          docker load -i image.tar
+          az acr login --name "${ACR_SERVER%%.*}"
+          docker tag "$IMAGE" "$ACR_SERVER/$IMAGE"
+          docker push "$ACR_SERVER/$IMAGE"
+
+  deploy:
+    name: Deploy to Azure Container Apps
+    if: github.ref == 'refs/heads/master'
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy, verify, roll back on failure
+        run: .github/scripts/deploy.sh "$ACR_SERVER/$IMAGE"
