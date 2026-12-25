@@ -41,15 +41,15 @@ resource "azurerm_container_app" "main" {
         value = "8080"
       }
 
+      # TCP probes: Express does not report the scheme of HTTP probes, so
+      # Terraform cannot manage them reliably. The CD smoke test covers HTTP.
       readiness_probe {
-        transport = "HTTP"
-        path      = "/"
+        transport = "TCP"
         port      = 8080
       }
 
       liveness_probe {
-        transport = "HTTP"
-        path      = "/"
+        transport = "TCP"
         port      = 8080
       }
     }
@@ -73,8 +73,9 @@ resource "azurerm_container_app" "main" {
       ingress[0].traffic_weight,
       template[0].cooldown_period_in_seconds,
       template[0].polling_interval_in_seconds,
-      template[0].container[0].liveness_probe[0].transport,
-      template[0].container[0].readiness_probe[0].transport,
+
+      # Azure returns this ID with different letter case
+      registry[0].identity,
     ]
   }
 }
