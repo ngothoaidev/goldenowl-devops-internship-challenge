@@ -9,3 +9,9 @@ variable "acr_name" {
   type        = string
   default     = "acrgoldenowlapp"
 }
+
+variable "github_subject_prefix" {
+  description = "OIDC subject prefix of the GitHub repository, including its immutable IDs"
+  type        = string
+  default     = "repo:ngothoaidev@209250656/goldenowl-devops-internship-challenge@1509620341"
+}

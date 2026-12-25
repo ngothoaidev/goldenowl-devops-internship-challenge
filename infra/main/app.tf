@@ -5,6 +5,16 @@ resource "azurerm_container_app" "main" {
   revision_mode                = "Single" # Express environments do not support multiple revisions
   workload_profile_name        = "Consumption"
 
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.app.id]
+  }
+
+  registry {
+    server   = azurerm_container_registry.main.login_server
+    identity = azurerm_user_assigned_identity.app.id
+  }
+
   ingress {
     external_enabled = true
     target_port      = 8080
@@ -49,6 +59,9 @@ resource "azurerm_container_app" "main" {
       concurrent_requests = "20"
     }
   }
+
+  # The app needs permission to pull before it uses the registry
+  depends_on = [azurerm_role_assignment.app_pull]
 
   lifecycle {
     ignore_changes = [
