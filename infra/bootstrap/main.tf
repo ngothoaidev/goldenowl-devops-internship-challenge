@@ -3,6 +3,10 @@ resource "azurerm_resource_group" "tfstate" {
   location = var.location
 }
 
+# Network access stays open because Terraform runs from machines without a fixed
+# IP address. Reading the state still requires Azure credentials, and anonymous
+# access is disabled.
+#trivy:ignore:AZU-0012
 resource "azurerm_storage_account" "tfstate" {
   name                            = var.storage_account_name
   resource_group_name             = azurerm_resource_group.tfstate.name
