@@ -1,0 +1,67 @@
+resource "azurerm_container_app" "main" {
+  name                         = "ca-goldenowl"
+  resource_group_name          = azurerm_resource_group.main.name
+  container_app_environment_id = azurerm_container_app_environment.main.id
+  revision_mode                = "Single" # Express environments do not support multiple revisions
+  workload_profile_name        = "Consumption"
+
+  ingress {
+    external_enabled = true
+    target_port      = 8080
+    transport        = "http"
+
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+  }
+
+  template {
+    min_replicas = 1
+    max_replicas = 3
+
+    container {
+      name   = "app"
+      image  = "mcr.microsoft.com/dotnet/samples:aspnetapp" # placeholder, replaced by the CD pipeline
+      cpu    = 0.25
+      memory = "0.5Gi"
+
+      env {
+        name  = "PORT"
+        value = "8080"
+      }
+
+      readiness_probe {
+        transport = "HTTP"
+        path      = "/"
+        port      = 8080
+      }
+
+      liveness_probe {
+        transport = "HTTP"
+        path      = "/"
+        port      = 8080
+      }
+    }
+
+    http_scale_rule {
+      name                = "http-concurrency"
+      concurrent_requests = "20"
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      # Updated by the CD pipeline
+      template[0].container[0].image,
+
+      # Express environments do not return these values, so every plan
+      # would show a change
+      ingress[0].traffic_weight,
+      template[0].cooldown_period_in_seconds,
+      template[0].polling_interval_in_seconds,
+      template[0].container[0].liveness_probe[0].transport,
+      template[0].container[0].readiness_probe[0].transport,
+    ]
+  }
+}
