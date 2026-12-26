@@ -26,7 +26,13 @@ set_image() {
           | del(.revisionSuffix)
           | .containers[0].image = $image)
       }}' <<<"$app_json" >patch.json
-  az rest --method patch --url "$app_api" --body @patch.json --output none
+  # Retry: a brief network error must not leave the app on a broken version
+  for _ in 1 2 3; do
+    az rest --method patch --url "$app_api" --body @patch.json --output none && return 0
+    sleep "$INTERVAL"
+  done
+  echo "Could not update the app to $1"
+  return 1
 }
 
 # The revision is always named "latest" on Express, so compare the image
@@ -35,8 +41,8 @@ wait_until_ready() {
     ready=$(az containerapp revision list -n "$APP_NAME" -g "$RESOURCE_GROUP" -o json |
       jq --arg image "$1" '[.[].properties
         | select(.active and .healthState == "Healthy"
-            and .template.containers[0].image == $image)] | length')
-    [ "$ready" -gt 0 ] && return 0
+            and .template.containers[0].image == $image)] | length') || ready=0
+    [ "${ready:-0}" -gt 0 ] && return 0
     sleep "$INTERVAL"
   done
   echo "Timed out waiting for $1"
@@ -47,7 +53,7 @@ wait_until_ready() {
 smoke_test() {
   local ok=0
   for _ in $(seq 30); do
-    if curl -sf --max-time 5 "$url" | grep -q "$EXPECTED"; then
+    if [[ $(curl -sf --max-time 5 "$url") == *"$EXPECTED"* ]]; then
       ok=$((ok + 1))
       [ "$ok" -ge 5 ] && return 0
     else
@@ -59,6 +65,11 @@ smoke_test() {
   return 1
 }
 
+# The previous version may be a placeholder, so only require an HTTP success
+smoke_test_after_rollback() {
+  curl -sf --max-time 5 --retry 10 --retry-delay "$INTERVAL" --retry-all-errors -o /dev/null "$url"
+}
+
 echo "Deploying $NEW_IMAGE (current: $old_image)"
 if set_image "$NEW_IMAGE" && wait_until_ready "$NEW_IMAGE" && smoke_test; then
   echo "Deployed successfully: $url"
@@ -66,7 +77,9 @@ if set_image "$NEW_IMAGE" && wait_until_ready "$NEW_IMAGE" && smoke_test; then
 fi
 
 echo "::error::Deployment failed, rolling back to $old_image"
-set_image "$old_image"
-wait_until_ready "$old_image"
-echo "Rolled back to $old_image"
+if set_image "$old_image" && wait_until_ready "$old_image" && smoke_test_after_rollback; then
+  echo "Rolled back to $old_image"
+else
+  echo "::error::Rollback could not be confirmed, check the app manually"
+fi
 exit 1
